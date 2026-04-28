@@ -8,7 +8,7 @@
 
 //////////////////////////
 ///                    ///
-///   Util functions   ///
+///   util functions   ///
 ///                    ///
 //////////////////////////
 
@@ -166,11 +166,11 @@ const char* toml_property_value_type_as_string(int type)
     return "UNKNOWN";
 }
 
-///////////////////////////
-///                     ///
-///   toml Property   ///
-///                     ///
-///////////////////////////
+/////////////////////////
+///                   ///
+///   toml property   ///
+///                   ///
+/////////////////////////
 
 void toml_property_dispose(toml_property_t* property)
 {
@@ -549,11 +549,11 @@ int toml_property_cmp(toml_property_t* a, toml_property_t* b)
     return strcmp(a->name, b->name);
 }
 
-//////////////////////////
-///                    ///
-///   toml Section   ///
-///                    ///
-//////////////////////////
+////////////////////////
+///                  ///
+///   toml section   ///
+///                  ///
+////////////////////////
 
 void toml_section_dispose(toml_section_t* section)
 {
@@ -968,11 +968,11 @@ int toml_section_cmp(toml_section_t* a, toml_section_t* b)
 }
 
 
-///////////////////////
-///                 ///
-///   toml File   ///
-///                 ///
-///////////////////////
+////////////////////////////
+///                      ///
+///   toml file parser   ///
+///                      ///
+////////////////////////////
 
 toml_section_t toml_file_open(FILE* file)
 {

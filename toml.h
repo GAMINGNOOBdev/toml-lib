@@ -38,7 +38,7 @@ struct toml_section_t;
 
 //////////////////////////
 ///                    ///
-///   Util functions   ///
+///   util functions   ///
 ///                    ///
 //////////////////////////
 
@@ -60,7 +60,7 @@ const char* toml_property_value_type_as_string(int type);
 
 /////////////////////////
 ///                   ///
-///   Toml Property   ///
+///   toml property   ///
 ///                   ///
 /////////////////////////
 
@@ -204,7 +204,7 @@ int toml_property_cmp(toml_property_t* a, toml_property_t* b);
 
 ////////////////////////
 ///                  ///
-///   Toml Section   ///
+///   toml section   ///
 ///                  ///
 ////////////////////////
 
