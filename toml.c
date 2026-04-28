@@ -172,7 +172,7 @@ const char* toml_property_value_type_as_string(int type)
 ///                   ///
 /////////////////////////
 
-void toml_property_dispose(toml_property_t* property)
+void toml_property_dispose(toml_property* property)
 {
     if (property == NULL)
         return;
@@ -188,12 +188,12 @@ void toml_property_dispose(toml_property_t* property)
     if (property->type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
         safefree((void*)property->value.arrayValue);
 
-    memset(property, 0, sizeof(toml_property_t));
+    memset(property, 0, sizeof(toml_property));
 }
 
-toml_property_t toml_property_duplicate(toml_property_t* property)
+toml_property toml_property_duplicate(toml_property* property)
 {
-    toml_property_t result = TOML_PROPERTY_EMPTY;
+    toml_property result = TOML_PROPERTY_EMPTY;
     if (property == NULL)
         return result;
 
@@ -206,7 +206,7 @@ toml_property_t toml_property_duplicate(toml_property_t* property)
 
     if (result.type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
     {
-        result.value.arrayValue = (toml_property_t*)malloc(sizeof(toml_property_t)*result.arrayLength);
+        result.value.arrayValue = (toml_property*)malloc(sizeof(toml_property)*result.arrayLength);
         for (int i = 0; i < result.arrayLength; i++)
             result.value.arrayValue[i] = toml_property_duplicate(&property->value.arrayValue[i]);
         return result;
@@ -221,7 +221,7 @@ toml_property_t toml_property_duplicate(toml_property_t* property)
     return result;
 }
 
-const char* toml_property_get_full_name(toml_property_t* property)
+const char* toml_property_get_full_name(toml_property* property)
 {
     if (property == NULL)
         return NULL;
@@ -238,7 +238,7 @@ const char* toml_property_get_full_name(toml_property_t* property)
     return parent;
 }
 
-void toml_property_array_add(toml_property_t* property, toml_property_t* other)
+void toml_property_array_add(toml_property* property, toml_property* other)
 {
     if (property == NULL || other == NULL)
         return;
@@ -247,11 +247,11 @@ void toml_property_array_add(toml_property_t* property, toml_property_t* other)
         return;
 
     property->arrayLength++;
-    property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+    property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
     property->value.arrayValue[property->arrayLength-1] = toml_property_duplicate(other);
 }
 
-void toml_property_array_insert_at(toml_property_t* property, int index, toml_property_t* other)
+void toml_property_array_insert_at(toml_property* property, int index, toml_property* other)
 {
     if (property == NULL || index < 0 || other == NULL)
         return;
@@ -269,12 +269,12 @@ void toml_property_array_insert_at(toml_property_t* property, int index, toml_pr
         return;
 
     property->arrayLength++;
-    property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
-    memmove(&property->value.arrayValue[index+1], &property->value.arrayValue[index], sizeof(toml_property_t)*(property->arrayLength-index-1));
+    property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
+    memmove(&property->value.arrayValue[index+1], &property->value.arrayValue[index], sizeof(toml_property)*(property->arrayLength-index-1));
     property->value.arrayValue[index] = toml_property_duplicate(other);
 }
 
-void toml_property_array_remove(toml_property_t* property, int index)
+void toml_property_array_remove(toml_property* property, int index)
 {
     if (property == NULL)
         return;
@@ -289,29 +289,29 @@ void toml_property_array_remove(toml_property_t* property, int index)
     {
         toml_property_dispose(&property->value.arrayValue[property->arrayLength-1]);
         property->arrayLength--;
-        property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+        property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
         return;
     }
     else if (index == 0)
     {
-        toml_property_t tmp = property->value.arrayValue[0];
+        toml_property tmp = property->value.arrayValue[0];
         toml_property_dispose(&tmp);
-        memmove(property->value.arrayValue, &property->value.arrayValue[1], sizeof(toml_property_t)*property->arrayLength-1);
+        memmove(property->value.arrayValue, &property->value.arrayValue[1], sizeof(toml_property)*property->arrayLength-1);
         property->arrayLength--;
-        property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+        property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
         return;
     }
     else if (index >= property->arrayLength)
         return;
 
-    toml_property_t tmp = property->value.arrayValue[index];
+    toml_property tmp = property->value.arrayValue[index];
     toml_property_dispose(&tmp);
-    memmove(&property->value.arrayValue[index], &property->value.arrayValue[index+1], sizeof(toml_property_t)*(property->arrayLength-index-1));
+    memmove(&property->value.arrayValue[index], &property->value.arrayValue[index+1], sizeof(toml_property)*(property->arrayLength-index-1));
     property->arrayLength--;
-    property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+    property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
 }
 
-void toml_property_set_value_from_string(toml_property_t* property, const char* string)
+void toml_property_set_value_from_string(toml_property* property, const char* string)
 {
     if (property == NULL || string == NULL)
         return;
@@ -359,20 +359,20 @@ void toml_property_set_value_from_string(toml_property_t* property, const char* 
             if (strlen(value) == 0)
                 break;
             property->arrayLength++;
-            property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
-            toml_property_t tmp = TOML_PROPERTY_EMPTY;
+            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
+            toml_property tmp = TOML_PROPERTY_EMPTY;
             toml_property_set_value_from_string(&tmp, value);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property_t));
+            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
         }
         else
         {
             value2[0] = 0;
             value2++;
             property->arrayLength++;
-            property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
-            toml_property_t tmp = TOML_PROPERTY_EMPTY;
+            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
+            toml_property tmp = TOML_PROPERTY_EMPTY;
             toml_property_set_value_from_string(&tmp, value);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property_t));
+            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
             for (;;)
             {
                 char* value3 = strchr(value2, ',');
@@ -381,18 +381,18 @@ void toml_property_set_value_from_string(toml_property_t* property, const char* 
                 value3[0] = 0;
                 value3++;
                 property->arrayLength++;
-                property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+                property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
                 tmp = TOML_PROPERTY_EMPTY;
                 toml_property_set_value_from_string(&tmp, value2);
-                memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property_t));
+                memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
                 value2 = value3;
             }
 
             property->arrayLength++;
-            property->value.arrayValue = (toml_property_t*)realloc(property->value.arrayValue, sizeof(toml_property_t)*property->arrayLength);
+            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
             tmp = TOML_PROPERTY_EMPTY;
             toml_property_set_value_from_string(&tmp, value2);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property_t));
+            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
         }
         break;
     }
@@ -413,7 +413,7 @@ void toml_property_set_value_from_string(toml_property_t* property, const char* 
     free((void*)valueog);
 }
 
-void toml_property_set_string(toml_property_t* property, const char* value)
+void toml_property_set_string(toml_property* property, const char* value)
 {
     if (property == NULL)
         return;
@@ -430,7 +430,7 @@ void toml_property_set_string(toml_property_t* property, const char* value)
     property->value.stringValue = strdup(value);
 }
 
-void toml_property_set_float(toml_property_t* property, float value)
+void toml_property_set_float(toml_property* property, float value)
 {
     if (property == NULL)
         return;
@@ -441,7 +441,7 @@ void toml_property_set_float(toml_property_t* property, float value)
     property->value.floatValue = value;
 }
 
-void toml_property_set_bool(toml_property_t* property, uint8_t value)
+void toml_property_set_bool(toml_property* property, uint8_t value)
 {
     if (property == NULL)
         return;
@@ -452,7 +452,7 @@ void toml_property_set_bool(toml_property_t* property, uint8_t value)
     property->value.boolValue = value;
 }
 
-void toml_property_set_int(toml_property_t* property, int value)
+void toml_property_set_int(toml_property* property, int value)
 {
     if (property == NULL)
         return;
@@ -463,7 +463,7 @@ void toml_property_set_int(toml_property_t* property, int value)
     property->value.intValue = value;
 }
 
-void toml_property_set_array(toml_property_t* property, int len, toml_property_t array[])
+void toml_property_set_array(toml_property* property, int len, toml_property array[])
 {
     if (property == NULL)
         return;
@@ -471,12 +471,12 @@ void toml_property_set_array(toml_property_t* property, int len, toml_property_t
 
     property->arrayLength = len;
     property->type = TOML_PROPERTY_VALUE_TYPE_ARRAY;
-    property->value.arrayValue = (toml_property_t*)malloc(sizeof(toml_property_t)*len);
+    property->value.arrayValue = (toml_property*)malloc(sizeof(toml_property)*len);
     for (int i = 0; i < len; i++)
         property->value.arrayValue[i] = toml_property_duplicate(&array[i]);
 }
 
-void toml_property_save_value(toml_property_t* property, FILE* file)
+void toml_property_save_value(toml_property* property, FILE* file)
 {
     if (property == NULL || file == NULL)
         return;
@@ -506,7 +506,7 @@ void toml_property_save_value(toml_property_t* property, FILE* file)
         fprintf(file, "[ ");
         for (int i = 0; i < property->arrayLength; i++)
         {
-            toml_property_t* tmp = &property->value.arrayValue[i];
+            toml_property* tmp = &property->value.arrayValue[i];
             toml_property_save_value(tmp, file);
             if (i != property->arrayLength - 1)
                 fprintf(file, ", ");
@@ -527,7 +527,7 @@ void toml_property_save_value(toml_property_t* property, FILE* file)
     }
 }
 
-void toml_property_save(toml_property_t* property, FILE* file)
+void toml_property_save(toml_property* property, FILE* file)
 {
     if (property == NULL || file == NULL)
         return;
@@ -538,7 +538,7 @@ void toml_property_save(toml_property_t* property, FILE* file)
     fflush(file);
 }
 
-int toml_property_cmp(toml_property_t* a, toml_property_t* b)
+int toml_property_cmp(toml_property* a, toml_property* b)
 {
     if (a == NULL || b == NULL)
         return -1;
@@ -555,7 +555,7 @@ int toml_property_cmp(toml_property_t* a, toml_property_t* b)
 ///                  ///
 ////////////////////////
 
-void toml_section_dispose(toml_section_t* section)
+void toml_section_dispose(toml_section* section)
 {
     if (section == NULL)
         return;
@@ -570,10 +570,10 @@ void toml_section_dispose(toml_section_t* section)
     safefree((void*)section->properties);
     safefree((void*)section->sections);
 
-    memset(section, 0, sizeof(toml_section_t));
+    memset(section, 0, sizeof(toml_section));
 }
 
-const char* toml_section_get_full_name(toml_section_t* section)
+const char* toml_section_get_full_name(toml_section* section)
 {
     if (section == NULL)
         return NULL;
@@ -590,7 +590,7 @@ const char* toml_section_get_full_name(toml_section_t* section)
     return parent;
 }
 
-void toml_section_save(toml_section_t* section, FILE* file, const char* prefix)
+void toml_section_save(toml_section* section, FILE* file, const char* prefix)
 {
     if (section == NULL || file == NULL)
         return;
@@ -632,7 +632,7 @@ void toml_section_save(toml_section_t* section, FILE* file, const char* prefix)
     fflush(file);
 }
 
-toml_property_t* toml_section_get(toml_section_t* section, const char* name)
+toml_property* toml_section_get(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return NULL;
@@ -661,13 +661,13 @@ toml_property_t* toml_section_get(toml_section_t* section, const char* name)
         return 0;
     }
 
-    toml_section_t* subSection = toml_section_get_section(section, str);
-    toml_property_t* result = toml_section_get(subSection, sectionDivider);
+    toml_section* subSection = toml_section_get_section(section, str);
+    toml_property* result = toml_section_get(subSection, sectionDivider);
     free(str);
     return result;
 }
 
-toml_section_t* toml_section_get_section(toml_section_t* section, const char* name)
+toml_section* toml_section_get_section(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return NULL;
@@ -696,13 +696,13 @@ toml_section_t* toml_section_get_section(toml_section_t* section, const char* na
         return NULL;
     }
 
-    toml_section_t* subSection = toml_section_get_section(section, str);
-    toml_section_t* result = toml_section_get_section(subSection, sectionDivider);
+    toml_section* subSection = toml_section_get_section(section, str);
+    toml_section* result = toml_section_get_section(subSection, sectionDivider);
     free(str);
     return result;
 }
 
-int toml_section_has_property(toml_section_t* section, const char* name)
+int toml_section_has_property(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return 0;
@@ -731,13 +731,13 @@ int toml_section_has_property(toml_section_t* section, const char* name)
         return 0;
     }
 
-    toml_section_t* subSection = toml_section_get_section(section, name);
+    toml_section* subSection = toml_section_get_section(section, name);
     int result = toml_section_has_property(subSection, sectionDivider);
     free(str);
     return result;
 }
 
-int toml_section_has_section(toml_section_t* section, const char* name)
+int toml_section_has_section(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return 0;
@@ -766,13 +766,13 @@ int toml_section_has_section(toml_section_t* section, const char* name)
         return 0;
     }
 
-    toml_section_t* subSection = toml_section_get_section(section, str);
+    toml_section* subSection = toml_section_get_section(section, str);
     int result = toml_section_has_section(subSection, sectionDivider);
     free(str);
     return result;
 }
 
-toml_property_t* toml_section_add_property(toml_section_t* section, const char* name)
+toml_property* toml_section_add_property(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return NULL;
@@ -783,8 +783,8 @@ toml_property_t* toml_section_add_property(toml_section_t* section, const char* 
     if (toml_section_has_property(section, name))
         return toml_section_get(section, name);
 
-    toml_property_t propertry = TOML_PROPERTY_EMPTY;
-    toml_property_t* propertryPtr = NULL;
+    toml_property propertry = TOML_PROPERTY_EMPTY;
+    toml_property* propertryPtr = NULL;
 
     char* str = strdup(name);
     char* sectionDivider = (char*)strchr(str, '.');
@@ -794,15 +794,15 @@ toml_property_t* toml_section_add_property(toml_section_t* section, const char* 
         propertry.parent = section;
 
         section->propertyCount++;
-        section->properties = (toml_property_t*)realloc(section->properties, section->propertyCount*sizeof(toml_property_t));
+        section->properties = (toml_property*)realloc(section->properties, section->propertyCount*sizeof(toml_property));
         propertryPtr = &section->properties[section->propertyCount-1];
-        memcpy(propertryPtr, &propertry, sizeof(toml_property_t));
+        memcpy(propertryPtr, &propertry, sizeof(toml_property));
     }
     else
     {
         sectionDivider[0] = 0;
         sectionDivider++;
-        toml_section_t* nextSection = toml_section_add_section(section, str);
+        toml_section* nextSection = toml_section_add_section(section, str);
         if (nextSection == NULL)
         {
             free(str);
@@ -816,7 +816,7 @@ toml_property_t* toml_section_add_property(toml_section_t* section, const char* 
     return propertryPtr;
 }
 
-toml_section_t* toml_section_add_section(toml_section_t* section, const char* name)
+toml_section* toml_section_add_section(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return NULL;
@@ -824,8 +824,8 @@ toml_section_t* toml_section_add_section(toml_section_t* section, const char* na
     if (toml_section_has_section(section, name))
         return toml_section_get_section(section, name);
 
-    toml_section_t newSection = TOML_SECTION_EMPTY;
-    toml_section_t* newSectionPtr = NULL;
+    toml_section newSection = TOML_SECTION_EMPTY;
+    toml_section* newSectionPtr = NULL;
 
     char* str = strdup(name);
     char* sectionDivider = (char*)strchr(str, '.');
@@ -835,16 +835,16 @@ toml_section_t* toml_section_add_section(toml_section_t* section, const char* na
         newSection.parent = section;
 
         section->sectionCount++;
-        section->sections = (toml_section_t*)realloc(section->sections, section->sectionCount*sizeof(toml_section_t));
+        section->sections = (toml_section*)realloc(section->sections, section->sectionCount*sizeof(toml_section));
         newSectionPtr = &section->sections[section->sectionCount-1];
-        memcpy(newSectionPtr, &newSection, sizeof(toml_section_t));
+        memcpy(newSectionPtr, &newSection, sizeof(toml_section));
     }
     else
     {
         sectionDivider[0] = 0;
         sectionDivider++;
 
-        toml_section_t* nextSection = toml_section_add_section(section, str);
+        toml_section* nextSection = toml_section_add_section(section, str);
         if (nextSection == NULL)
         {
             free(str);
@@ -858,7 +858,7 @@ toml_section_t* toml_section_add_section(toml_section_t* section, const char* na
     return newSectionPtr;
 }
 
-void toml_section_remove_property(toml_section_t* section, const char* name)
+void toml_section_remove_property(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return;
@@ -882,19 +882,19 @@ void toml_section_remove_property(toml_section_t* section, const char* name)
         toml_property_dispose(&section->properties[index]);
         if (index != section->propertyCount-1)
         {
-            toml_property_t tmp = section->properties[section->propertyCount-1];
+            toml_property tmp = section->properties[section->propertyCount-1];
             section->properties[section->propertyCount-1] = section->properties[index];
             section->properties[index] = tmp;
         }
 
         section->propertyCount--;
-        section->properties = (toml_property_t*)realloc(section->properties, section->propertyCount*sizeof(toml_property_t));
+        section->properties = (toml_property*)realloc(section->properties, section->propertyCount*sizeof(toml_property));
     }
     else
     {
         sectionDivider[0] = 0;
         sectionDivider++;
-        toml_section_t* nextSection = toml_section_get_section(section, str);
+        toml_section* nextSection = toml_section_get_section(section, str);
         if (nextSection == NULL)
         {
             free(str);
@@ -907,7 +907,7 @@ void toml_section_remove_property(toml_section_t* section, const char* name)
     free(str);
 }
 
-void toml_section_remove_section(toml_section_t* section, const char* name)
+void toml_section_remove_section(toml_section* section, const char* name)
 {
     if (section == NULL || name == NULL || strlen(name) == 0)
         return;
@@ -928,19 +928,19 @@ void toml_section_remove_section(toml_section_t* section, const char* name)
         toml_section_dispose(&section->sections[index]);
         if (index != section->sectionCount-1)
         {
-            toml_section_t tmp = section->sections[section->sectionCount-1];
+            toml_section tmp = section->sections[section->sectionCount-1];
             section->sections[section->sectionCount-1] = section->sections[index];
             section->sections[index] = tmp;
         }
 
         section->sectionCount--;
-        section->sections = (toml_section_t*)realloc(section->sections, section->sectionCount*sizeof(toml_section_t));
+        section->sections = (toml_section*)realloc(section->sections, section->sectionCount*sizeof(toml_section));
     }
     else
     {
         sectionDivider[0] = 0;
         sectionDivider++;
-        toml_section_t* nextSection = toml_section_get_section(section, str);
+        toml_section* nextSection = toml_section_get_section(section, str);
         if (nextSection == NULL)
         {
             free(str);
@@ -953,7 +953,7 @@ void toml_section_remove_section(toml_section_t* section, const char* name)
     free(str);
 }
 
-int toml_section_cmp(toml_section_t* a, toml_section_t* b)
+int toml_section_cmp(toml_section* a, toml_section* b)
 {
     if (a == NULL || b == NULL)
         return -1;
@@ -974,16 +974,10 @@ int toml_section_cmp(toml_section_t* a, toml_section_t* b)
 ///                      ///
 ////////////////////////////
 
-toml_section_t toml_file_open(FILE* file)
+toml_section toml_file_open(FILE* file)
 {
     if (file == NULL)
         return TOML_SECTION_EMPTY;
-
-    toml_section_t toml = TOML_SECTION_EMPTY;
-
-    toml_section_t* currentSection = &toml;
-    char* split0 = NULL;
-    char* split1 = NULL;
 
     char line[4096];
     size_t lineLength = 0;
@@ -994,36 +988,10 @@ toml_section_t toml_file_open(FILE* file)
         if (lineLength == 0)
             continue;
 
-        if (strcmp(line, "[]") == 0)
-        {
-            currentSection = &toml;
-            continue;
-        }
-
-        if (line[0] == '[' && line[lineLength-1] == ']')
-        {
-            memmove(line, &line[1], lineLength-2);
-            line[lineLength-2] = 0;
-            lineLength -= 2;
-            currentSection = toml_section_add_section(&toml, line);
-            continue;
-        }
-
-        split0 = line;
-        split1 = strchr(line, '=');
-        if (!split1)
-            continue;
-
-        split1[0] = 0;
-        split1++;
-
-        strtrim(split0);
-        strtrim(split1);
-
-        toml_property_t* property = NULL;
-        property = toml_section_add_property(currentSection, split0);
-
-        toml_property_set_value_from_string(property, split1);
+        //
     }
+
+    toml_section toml = TOML_SECTION_EMPTY;
+    toml_section* currentSection = &toml;
     return toml;
 }
