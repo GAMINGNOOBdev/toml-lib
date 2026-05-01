@@ -1,5 +1,6 @@
 #include "toml.h"
 
+#include <stdint.h>
 #include <memory.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,17 +39,13 @@ static void strtrim(char* src)
 
     int begin_index = 0;
     int end_index = 0;
-
     for (begin_index = 0; begin_index < len; begin_index++)
-    {
         if (!isspace(src[begin_index]))
             break;
-    }
+
     for (end_index = len-1; end_index > 0; end_index--)
-    {
         if (!isspace(src[end_index]))
             break;
-    }
 
     if (begin_index == 0 && end_index == len-1)
         return;
@@ -62,6 +59,18 @@ static void strtrim(char* src)
     len = end_index - begin_index + 1;
     memmove(src, &src[begin_index], len);
     src[len] = 0;
+}
+
+static char* strsubstr(const char* src, size_t start, size_t length)
+{
+    if (length == (size_t)-1)
+        length = strlen(src)-start;
+
+    char* result = malloc(length+1);
+    memset(result, 0, length+1);
+    strncpy(result, &src[start], length);
+
+    return result;
 }
 
 int is_bool(const char* str)
@@ -968,6 +977,228 @@ int toml_section_cmp(toml_section* a, toml_section* b)
 }
 
 
+//////////////////////////
+///                    ///
+///   toml file dict   ///
+///                    ///
+//////////////////////////
+
+#define TOML_FILE_BUFFER_SIZE 0x10
+
+typedef const char* string;
+
+typedef struct
+{
+    size_t bufferSize;
+    string* data;
+    size_t count;
+} toml_dict;
+
+static void toml_dict_ensure_buffer(toml_dict* dict)
+{
+    if (dict->count < dict->bufferSize)
+        return;
+
+    dict->bufferSize += TOML_FILE_BUFFER_SIZE;
+    dict->data = realloc(dict->data, sizeof(string)*dict->bufferSize);
+}
+
+static int toml_dict_add(toml_dict* dict, string element)
+{
+    if (!dict || !element)
+        return -1;
+
+    for (size_t i = 0; i < dict->count; i++)
+    {
+        if (strcmp(element, dict->data[i]) == 0)
+            return i;
+    }
+
+    dict->count++;
+    toml_dict_ensure_buffer(dict);
+    dict->data[dict->count-1] = strdup(element);
+    return dict->count-1;
+}
+
+static void toml_dict_dispose(toml_dict* dict)
+{
+    if (!dict || !dict->data)
+        return;
+
+    for (size_t i = 0; i < dict->count; i++)
+        safefree(dict->data[i]);
+
+    safefree(dict->data);
+    memset(dict, 0, sizeof(toml_dict));
+}
+
+///////////////////////////////
+///                         ///
+///   toml file tokenizer   ///
+///                         ///
+///////////////////////////////
+
+#define TOML_TOKEN_TYPE_SYMBOL  0
+#define TOML_TOKEN_TYPE_KEY     1
+#define TOML_TOKEN_TYPE_VALUE   2
+
+typedef struct
+{
+    char c;
+    int type;
+} toml_special_char;
+
+static const toml_special_char TOML_SPECIAL_CHARS[] = {
+    {'[', TOML_TOKEN_TYPE_SYMBOL},
+    {']', TOML_TOKEN_TYPE_SYMBOL},
+    {'=', TOML_TOKEN_TYPE_SYMBOL},
+    {',', TOML_TOKEN_TYPE_SYMBOL},
+    {'{', TOML_TOKEN_TYPE_SYMBOL},
+    {'}', TOML_TOKEN_TYPE_SYMBOL},
+    {'\0', -1}
+};
+
+static int toml_is_special_char(char c)
+{
+    for (int i = 0; TOML_SPECIAL_CHARS[i].c != '\0'; i++)
+        if (TOML_SPECIAL_CHARS[i].c == c)
+            return TOML_SPECIAL_CHARS[i].type;
+
+    return -1;
+}
+
+typedef struct
+{
+    uint64_t* data;
+    size_t bufferSize;
+    size_t count;
+} toml_file_tokenizer;
+
+#define TOML_TOKEN(idx, type) ((uint64_t)idx << 32 | (uint64_t)type)
+#define TOML_TOKEN_GET(num) int tokenDictIndex = (int32_t)(num >> 32); int tokenType = (int32_t)num
+
+static void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
+{
+    if (file->count < file->bufferSize)
+        return;
+
+    file->bufferSize += TOML_FILE_BUFFER_SIZE;
+    file->data = realloc(file->data, sizeof(uint64_t)*file->bufferSize);
+}
+
+void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type)
+{
+    if (!file)
+        return;
+
+    file->count++;
+    toml_file_tokenizer_ensure_buffer(file);
+    file->data[file->count-1] = TOML_TOKEN(dictIdx, type);
+}
+
+void toml_file_tokenizer_pop(toml_file_tokenizer* file)
+{
+    if (!file)
+        return;
+
+    file->count--;
+}
+
+void toml_file_tokenizer_dispose(toml_file_tokenizer* file)
+{
+    if (!file)
+        return;
+
+    safefree(file->data);
+    memset(file, 0, sizeof(toml_file_tokenizer));
+}
+
+void toml_file_tokenizer_tokenize_char(toml_file_tokenizer* file, toml_dict* dict, char c)
+{
+    char buf[2] = {c, '\0'};
+    int dictIdx = toml_dict_add(dict, buf);
+    int type = toml_is_special_char(c);
+    toml_file_tokenizer_add(file, dictIdx, type != -1 ? type : TOML_TOKEN_TYPE_SYMBOL);
+}
+
+void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, toml_dict* dict, string line, uint8_t isString)
+{
+    if (!line || *line == '\0') return;
+
+    int idx = toml_dict_add(dict, line);
+    int type = isString ? TOML_TOKEN_TYPE_VALUE : TOML_TOKEN_TYPE_KEY;
+    toml_file_tokenizer_add(file, idx, type);
+}
+
+void toml_file_tokenizer_tokenize_line(toml_file_tokenizer* file, toml_dict* dict, string line, size_t len)
+{
+    char work_buf[1024];
+    size_t buf_ptr = 0;
+    uint8_t in_quotes = 0;
+
+    for (size_t i = 0; i < len; i++)
+    {
+        char c = line[i];
+        if (c == '"')
+        {
+            if (in_quotes)
+            {
+                work_buf[buf_ptr] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 1);
+                buf_ptr = 0;
+                in_quotes = 0;
+            }
+            else
+                in_quotes = 1;
+            continue;
+        }
+
+        if (in_quotes)
+        {
+            if (buf_ptr < sizeof(work_buf) - 1)
+                work_buf[buf_ptr++] = c;
+            continue;
+        }
+
+        // 2. Comment Handling
+        if (c == '#') break;
+
+        // 3. Special Character Handling (using the new map)
+        if (toml_is_special_char(c) != -1)
+        {
+            if (buf_ptr > 0)
+            {
+                work_buf[buf_ptr] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
+                buf_ptr = 0;
+            }
+            toml_file_tokenizer_tokenize_char(file, dict, c);
+            continue;
+        }
+
+        // 4. Whitespace Handling
+        if (isspace(c))
+        {
+            if (buf_ptr > 0)
+            {
+                work_buf[buf_ptr] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
+                buf_ptr = 0;
+            }
+            continue;
+        }
+
+        if (buf_ptr < sizeof(work_buf) - 1)
+            work_buf[buf_ptr++] = c;
+    }
+
+    if (buf_ptr > 0)
+    {
+        work_buf[buf_ptr] = '\0';
+        toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
+    }
+}
+
 ////////////////////////////
 ///                      ///
 ///   toml file parser   ///
@@ -979,17 +1210,32 @@ toml_section toml_file_open(FILE* file)
     if (file == NULL)
         return TOML_SECTION_EMPTY;
 
+    toml_dict dict = {};
+    toml_file_tokenizer tokenizer = {};
+
     char line[4096];
     size_t lineLength = 0;
+    size_t lineNum = 0;
     while (fgets(line, 4096, file) != NULL)
     {
+        lineNum++;
         strtrim(line);
         lineLength = strlen(line);
         if (lineLength == 0)
             continue;
 
-        //
+        printf("line %ld: '%s'\n", lineNum, line);
+        toml_file_tokenizer_tokenize_line(&tokenizer, &dict, line, lineLength);
     }
+
+    for(size_t i = 0; i < tokenizer.count; i++)
+    {
+        TOML_TOKEN_GET(tokenizer.data[i]);
+        printf("token %ld: idx/type = '%s' (%d) / %d\n", i, dict.data[tokenDictIndex], tokenDictIndex, tokenType);
+    }
+
+    toml_file_tokenizer_dispose(&tokenizer);
+    toml_dict_dispose(&dict);
 
     toml_section toml = TOML_SECTION_EMPTY;
     toml_section* currentSection = &toml;
