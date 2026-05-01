@@ -135,7 +135,7 @@ typedef struct
     size_t count;
 } toml_dict;
 
-static void toml_dict_ensure_buffer(toml_dict* dict)
+void toml_dict_ensure_buffer(toml_dict* dict)
 {
     if (dict->count < dict->bufferSize)
         return;
@@ -144,7 +144,7 @@ static void toml_dict_ensure_buffer(toml_dict* dict)
     dict->data = realloc(dict->data, sizeof(string)*dict->bufferSize);
 }
 
-static int toml_dict_add(toml_dict* dict, string element)
+int toml_dict_add(toml_dict* dict, string element)
 {
     if (!dict || !element)
         return -1;
@@ -161,7 +161,7 @@ static int toml_dict_add(toml_dict* dict, string element)
     return dict->count-1;
 }
 
-static void toml_dict_dispose(toml_dict* dict)
+void toml_dict_dispose(toml_dict* dict)
 {
     if (!dict || !dict->data)
         return;
@@ -189,7 +189,7 @@ typedef struct
     int type;
 } toml_special_char;
 
-static const toml_special_char TOML_SPECIAL_CHARS[] = {
+const toml_special_char TOML_SPECIAL_CHARS[] = {
     {'[', TOML_TOKEN_TYPE_DEFAULT},
     {']', TOML_TOKEN_TYPE_DEFAULT},
     {'=', TOML_TOKEN_TYPE_DEFAULT},
@@ -199,7 +199,7 @@ static const toml_special_char TOML_SPECIAL_CHARS[] = {
     {'\0', -1}
 };
 
-static int toml_is_special_char(char c)
+int toml_is_special_char(char c)
 {
     for (int i = 0; TOML_SPECIAL_CHARS[i].c != '\0'; i++)
         if (TOML_SPECIAL_CHARS[i].c == c)
@@ -227,8 +227,7 @@ typedef struct
 #define TOML_TOKEN_TYPE(num) ((int32_t)num & 0xFFFF)
 #define TOML_TOKEN_CHAR(num) ((uint32_t)num & 0xFF0000) >> 16
 
-
-static void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
+void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
 {
     if (file->count < file->bufferSize)
         return;
@@ -237,17 +236,7 @@ static void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
     file->data = realloc(file->data, sizeof(uint64_t)*file->bufferSize);
 }
 
-void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type)
-{
-    if (!file)
-        return;
-
-    file->count++;
-    toml_file_tokenizer_ensure_buffer(file);
-    file->data[file->count-1] = TOML_TOKEN(dictIdx, type);
-}
-
-void toml_file_tokenizer_add_special(toml_file_tokenizer* file, int dictIdx, int type, char c)
+void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type, char c)
 {
     if (!file)
         return;
@@ -280,7 +269,7 @@ void toml_file_tokenizer_tokenize_char(toml_file_tokenizer* file, char c)
     char buf[2] = {c, '\0'};
     int dictIdx = toml_dict_add(&file->dict, buf);
     int type = toml_is_special_char(c);
-    toml_file_tokenizer_add(file, dictIdx, type != -1 ? type : TOML_TOKEN_TYPE_DEFAULT);
+    toml_file_tokenizer_add(file, dictIdx, type != -1 ? type : TOML_TOKEN_TYPE_DEFAULT, 0);
 }
 
 void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, string line, uint8_t isString, char usedQuote)
@@ -289,11 +278,14 @@ void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, string line,
 
     int idx = toml_dict_add(&file->dict, line);
     int type = isString ? TOML_TOKEN_TYPE_VALUE : TOML_TOKEN_TYPE_KEY;
-    toml_file_tokenizer_add_special(file, idx, type, usedQuote);
+    toml_file_tokenizer_add(file, idx, type, usedQuote);
 }
 
 void toml_file_tokenizer_tokenize_line(toml_file_tokenizer* file, string line, size_t len)
 {
+    if (!file || !line || !len)
+        return;
+
     for (size_t i = 0; i < len; i++)
     {
         char c = line[i];
@@ -389,7 +381,7 @@ size_t toml_file_tokenizer_resolve_path(toml_file_tokenizer* file, size_t tokenI
 ///                   ///
 /////////////////////////
 
-static void toml_property_dispose_value(toml_property* property)
+void toml_property_dispose_value(toml_property* property)
 {
     if (!property)
         return;
@@ -1232,31 +1224,28 @@ toml_section toml_file_open(FILE* file)
     toml_section root = TOML_SECTION_EMPTY;
     toml_section* currentSection = &root;
 
-    for (size_t i = 0; i < tokenizer.count; )
+    for (size_t index = 0; index < tokenizer.count; )
     {
-        uint64_t token = tokenizer.data[i];
+        uint64_t token = tokenizer.data[index];
         uint8_t tokenType = TOML_TOKEN_TYPE(token);
         string s = tokenizer.dict.data[TOML_TOKEN_INDEX(token)];
         if (tokenType == TOML_TOKEN_TYPE_DEFAULT && s[0] == '[')
         {
             char path[1024];
-            i = toml_file_tokenizer_resolve_path(&tokenizer, i + 1, ']', path);
+            index = toml_file_tokenizer_resolve_path(&tokenizer, index + 1, ']', path) + 1;
             currentSection = toml_section_add_section(&root, path);
-            i++;
             continue;
         }
-
         if (tokenType == TOML_TOKEN_TYPE_KEY)
         {
             char keyPath[1024];
-            i = toml_file_tokenizer_resolve_path(&tokenizer, i, '=', keyPath);
-            i++;
+            index = toml_file_tokenizer_resolve_path(&tokenizer, index, '=', keyPath) + 1;
 
             toml_property* p = toml_section_add_property(currentSection, keyPath);
-            i = toml_property_parse_value(&tokenizer, i, p);
+            index = toml_property_parse_value(&tokenizer, index, p);
             continue;
         }
-        i++;
+        index++;
     }
 
     toml_file_tokenizer_dispose(&tokenizer);
