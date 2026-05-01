@@ -16,63 +16,6 @@
 // free a block of memory IF not null
 #define safefree(block) if(block) free((void*)block)
 
-// modifies the given `src` string (no realloc)
-static void strtrim(char* src)
-{
-    if (src == NULL)
-        return;
-
-    int len = strlen(src);
-    uint8_t index = 0;
-    for (int i = 0; i < len; i++)
-    {
-        index = !isspace(src[i]) ? 1 : index;
-        if (index)
-            break;
-    }
-
-    if (!index)
-    {
-        src[0] = 0;
-        return;
-    }
-
-    int begin_index = 0;
-    int end_index = 0;
-    for (begin_index = 0; begin_index < len; begin_index++)
-        if (!isspace(src[begin_index]))
-            break;
-
-    for (end_index = len-1; end_index > 0; end_index--)
-        if (!isspace(src[end_index]))
-            break;
-
-    if (begin_index == 0 && end_index == len-1)
-        return;
-
-    if (end_index == 0 && begin_index == len)
-    {
-        src[0] = 0;
-        return;
-    }
-
-    len = end_index - begin_index + 1;
-    memmove(src, &src[begin_index], len);
-    src[len] = 0;
-}
-
-static char* strsubstr(const char* src, size_t start, size_t length)
-{
-    if (length == (size_t)-1)
-        length = strlen(src)-start;
-
-    char* result = malloc(length+1);
-    memset(result, 0, length+1);
-    strncpy(result, &src[start], length);
-
-    return result;
-}
-
 int is_bool(const char* str)
 {
     if (strcmp(str, "True") == 0 || strcmp(str, "true") == 0 ||
@@ -175,18 +118,281 @@ const char* toml_property_value_type_as_string(int type)
     return "UNKNOWN";
 }
 
+//////////////////////////
+///                    ///
+///   toml file dict   ///
+///                    ///
+//////////////////////////
+
+#define TOML_FILE_BUFFER_SIZE 0x10
+
+typedef const char* string;
+
+typedef struct
+{
+    size_t bufferSize;
+    string* data;
+    size_t count;
+} toml_dict;
+
+static void toml_dict_ensure_buffer(toml_dict* dict)
+{
+    if (dict->count < dict->bufferSize)
+        return;
+
+    dict->bufferSize += TOML_FILE_BUFFER_SIZE;
+    dict->data = realloc(dict->data, sizeof(string)*dict->bufferSize);
+}
+
+static int toml_dict_add(toml_dict* dict, string element)
+{
+    if (!dict || !element)
+        return -1;
+
+    for (size_t i = 0; i < dict->count; i++)
+    {
+        if (strcmp(element, dict->data[i]) == 0)
+            return i;
+    }
+
+    dict->count++;
+    toml_dict_ensure_buffer(dict);
+    dict->data[dict->count-1] = strdup(element);
+    return dict->count-1;
+}
+
+static void toml_dict_dispose(toml_dict* dict)
+{
+    if (!dict || !dict->data)
+        return;
+
+    for (size_t i = 0; i < dict->count; i++)
+        safefree(dict->data[i]);
+
+    safefree(dict->data);
+    memset(dict, 0, sizeof(toml_dict));
+}
+
+///////////////////////////////
+///                         ///
+///   toml file tokenizer   ///
+///                         ///
+///////////////////////////////
+
+#define TOML_TOKEN_TYPE_DEFAULT 0
+#define TOML_TOKEN_TYPE_KEY     1
+#define TOML_TOKEN_TYPE_VALUE   2
+
+typedef struct
+{
+    char c;
+    int type;
+} toml_special_char;
+
+static const toml_special_char TOML_SPECIAL_CHARS[] = {
+    {'[', TOML_TOKEN_TYPE_DEFAULT},
+    {']', TOML_TOKEN_TYPE_DEFAULT},
+    {'=', TOML_TOKEN_TYPE_DEFAULT},
+    {',', TOML_TOKEN_TYPE_DEFAULT},
+    {'{', TOML_TOKEN_TYPE_DEFAULT},
+    {'}', TOML_TOKEN_TYPE_DEFAULT},
+    {'\0', -1}
+};
+
+static int toml_is_special_char(char c)
+{
+    for (int i = 0; TOML_SPECIAL_CHARS[i].c != '\0'; i++)
+        if (TOML_SPECIAL_CHARS[i].c == c)
+            return TOML_SPECIAL_CHARS[i].type;
+
+    return -1;
+}
+
+typedef struct
+{
+    toml_dict dict;
+    uint64_t* data;
+    size_t bufferSize;
+    size_t count;
+    struct {
+        uint8_t lastQuoteCharacter;
+        size_t bufferIndex;
+        char buffer[4096];
+    } tokenizer;
+} toml_file_tokenizer;
+
+#define TOML_TOKEN(idx, type) ((uint64_t)idx << 32 | (uint64_t)type)
+#define TOML_TOKEN_SPECIAL(idx, type, c) ((uint64_t)idx << 32 | (uint64_t)c << 16 | (uint64_t)type)
+#define TOML_TOKEN_INDEX(num) ((int32_t)(num >> 32))
+#define TOML_TOKEN_TYPE(num) ((int32_t)num & 0xFFFF)
+#define TOML_TOKEN_CHAR(num) ((uint32_t)num & 0xFF0000) >> 16
+
+
+static void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
+{
+    if (file->count < file->bufferSize)
+        return;
+
+    file->bufferSize += TOML_FILE_BUFFER_SIZE;
+    file->data = realloc(file->data, sizeof(uint64_t)*file->bufferSize);
+}
+
+void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type)
+{
+    if (!file)
+        return;
+
+    file->count++;
+    toml_file_tokenizer_ensure_buffer(file);
+    file->data[file->count-1] = TOML_TOKEN(dictIdx, type);
+}
+
+void toml_file_tokenizer_add_special(toml_file_tokenizer* file, int dictIdx, int type, char c)
+{
+    if (!file)
+        return;
+
+    file->count++;
+    toml_file_tokenizer_ensure_buffer(file);
+    file->data[file->count-1] = TOML_TOKEN_SPECIAL(dictIdx, type, c);
+}
+
+void toml_file_tokenizer_pop(toml_file_tokenizer* file)
+{
+    if (!file)
+        return;
+
+    file->count--;
+}
+
+void toml_file_tokenizer_dispose(toml_file_tokenizer* file)
+{
+    if (!file)
+        return;
+
+    safefree(file->data);
+    toml_dict_dispose(&file->dict);
+    memset(file, 0, sizeof(toml_file_tokenizer));
+}
+
+void toml_file_tokenizer_tokenize_char(toml_file_tokenizer* file, char c)
+{
+    char buf[2] = {c, '\0'};
+    int dictIdx = toml_dict_add(&file->dict, buf);
+    int type = toml_is_special_char(c);
+    toml_file_tokenizer_add(file, dictIdx, type != -1 ? type : TOML_TOKEN_TYPE_DEFAULT);
+}
+
+void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, string line, uint8_t isString, char usedQuote)
+{
+    if (!line || *line == '\0') return;
+
+    int idx = toml_dict_add(&file->dict, line);
+    int type = isString ? TOML_TOKEN_TYPE_VALUE : TOML_TOKEN_TYPE_KEY;
+    toml_file_tokenizer_add_special(file, idx, type, usedQuote);
+}
+
+void toml_file_tokenizer_tokenize_line(toml_file_tokenizer* file, string line, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+    {
+        char c = line[i];
+        if (c == '"' || c == '\'')
+        {
+            if (file->tokenizer.lastQuoteCharacter == c)
+            {
+                file->tokenizer.buffer[file->tokenizer.bufferIndex] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, file->tokenizer.buffer, 1, c);
+                file->tokenizer.bufferIndex = 0;
+                file->tokenizer.lastQuoteCharacter = 0;
+                continue;
+            }
+            else if (file->tokenizer.lastQuoteCharacter == 0)
+            {
+                file->tokenizer.lastQuoteCharacter = c;
+                continue;
+            }
+            if (file->tokenizer.bufferIndex < sizeof(file->tokenizer.buffer) - 1)
+                file->tokenizer.buffer[file->tokenizer.bufferIndex++] = c;
+
+            continue;
+        }
+
+        if (file->tokenizer.lastQuoteCharacter != 0)
+        {
+            if (file->tokenizer.bufferIndex < sizeof(file->tokenizer.buffer) - 1)
+                file->tokenizer.buffer[file->tokenizer.bufferIndex++] = c;
+            continue;
+        }
+
+        if (c == '#')
+            break;
+
+        if (toml_is_special_char(c) != -1)
+        {
+            if (file->tokenizer.bufferIndex > 0)
+            {
+                file->tokenizer.buffer[file->tokenizer.bufferIndex] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, file->tokenizer.buffer, 0, 0);
+                file->tokenizer.bufferIndex = 0;
+            }
+            toml_file_tokenizer_tokenize_char(file, c);
+            continue;
+        }
+
+        if (isspace(c))
+        {
+            if (file->tokenizer.bufferIndex > 0)
+            {
+                file->tokenizer.buffer[file->tokenizer.bufferIndex] = '\0';
+                toml_file_tokenizer_tokenize_buffer(file, file->tokenizer.buffer, 0, 0);
+                file->tokenizer.bufferIndex = 0;
+            }
+            continue;
+        }
+
+        if (file->tokenizer.bufferIndex < sizeof(file->tokenizer.buffer) - 1)
+            file->tokenizer.buffer[file->tokenizer.bufferIndex++] = c;
+    }
+
+    if (file->tokenizer.lastQuoteCharacter != 0)
+        return;
+
+    if (file->tokenizer.bufferIndex > 0)
+    {
+        file->tokenizer.buffer[file->tokenizer.bufferIndex] = '\0';
+        toml_file_tokenizer_tokenize_buffer(file, file->tokenizer.buffer, 0, 0);
+        file->tokenizer.bufferIndex = 0;
+    }
+}
+
+size_t toml_file_tokenizer_resolve_path(toml_file_tokenizer* file, size_t tokenIdx, char end, char* output)
+{
+    output[0] = '\0';
+    while (tokenIdx < file->count)
+    {
+        uint64_t token = file->data[tokenIdx];
+        string s = file->dict.data[TOML_TOKEN_INDEX(token)];
+
+        if (TOML_TOKEN_TYPE(token) == TOML_TOKEN_TYPE_DEFAULT && s[0] == end)
+            break;
+
+        strcat(output, s);
+        tokenIdx++;
+    }
+    return tokenIdx;
+}
+
 /////////////////////////
 ///                   ///
 ///   toml property   ///
 ///                   ///
 /////////////////////////
 
-void toml_property_dispose(toml_property* property)
+static void toml_property_dispose_value(toml_property* property)
 {
-    if (property == NULL)
+    if (!property)
         return;
-
-    safefree((void*)property->name);
 
     for (int i = 0; i < property->arrayLength; i++)
         toml_property_dispose(&property->value.arrayValue[i]);
@@ -196,6 +402,19 @@ void toml_property_dispose(toml_property* property)
 
     if (property->type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
         safefree((void*)property->value.arrayValue);
+
+    property->arrayLength = 0;
+    memset(&property->value, 0, sizeof(property->value));
+}
+
+void toml_property_dispose(toml_property* property)
+{
+    if (property == NULL)
+        return;
+
+    safefree((void*)property->name);
+
+    toml_property_dispose_value(property);
 
     memset(property, 0, sizeof(toml_property));
 }
@@ -320,116 +539,108 @@ void toml_property_array_remove(toml_property* property, int index)
     property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
 }
 
+void toml_property_parse_primitive(toml_property* property, const char* valStr)
+{
+    char* tmp;
+    property->type = toml_estimate_value_type(valStr);
+
+    switch (property->type)
+    {
+        case TOML_PROPERTY_VALUE_TYPE_INT:
+            property->value.intValue = (int)strtol(valStr, &tmp, 10);
+            break;
+        case TOML_PROPERTY_VALUE_TYPE_FLOAT:
+            property->value.floatValue = strtof(valStr, &tmp);
+            break;
+        case TOML_PROPERTY_VALUE_TYPE_BOOL:
+            property->value.boolValue = (strcmp(valStr, "true") == 0 || strcmp(valStr, "True") == 0);
+            break;
+        case TOML_PROPERTY_VALUE_TYPE_STRING:
+        default:
+            property->value.stringValue = strdup(valStr);
+            break;
+    }
+}
+
+size_t toml_property_parse_value(toml_file_tokenizer* tokenizer, size_t tokenIdx, toml_property* property)
+{
+    if (tokenIdx >= tokenizer->count) return tokenIdx;
+
+    uint64_t token = tokenizer->data[tokenIdx];
+    uint8_t tokenType = TOML_TOKEN_TYPE(token);
+    string valStr = tokenizer->dict.data[TOML_TOKEN_INDEX(token)];
+
+    if (tokenType != TOML_TOKEN_TYPE_DEFAULT || valStr[0] != '[')
+    {
+        char tokenChar = TOML_TOKEN_CHAR(token);
+        if (tokenChar)
+        {
+            toml_property_set_string(property, valStr);
+            property->quoteCharacter = tokenChar;
+            return tokenIdx + 1;
+        }
+        toml_property_parse_primitive(property, valStr);
+        if (property->type == TOML_PROPERTY_VALUE_TYPE_STRING) // failsafe
+        {
+            tokenChar = '"';
+            property->quoteCharacter = tokenChar;
+        }
+        return tokenIdx + 1;
+    }
+    property->type = TOML_PROPERTY_VALUE_TYPE_ARRAY;
+    tokenIdx++;
+
+    while (tokenIdx < tokenizer->count)
+    {
+        token = tokenizer->data[tokenIdx];
+        tokenType = TOML_TOKEN_TYPE(token);
+        string currentStr = tokenizer->dict.data[TOML_TOKEN_INDEX(token)];
+
+        if (tokenType == TOML_TOKEN_TYPE_DEFAULT && currentStr[0] == ']')
+            return tokenIdx + 1;
+
+        if (tokenType == TOML_TOKEN_TYPE_DEFAULT && currentStr[0] == ',')
+        {
+            tokenIdx++;
+            continue;
+        }
+
+        toml_property element = TOML_PROPERTY_EMPTY;
+        tokenIdx = toml_property_parse_value(tokenizer, tokenIdx, &element);
+
+        toml_property_array_add(property, &element);
+        toml_property_dispose(&element);
+    }
+    return tokenIdx;
+}
+
 void toml_property_set_value_from_string(toml_property* property, const char* string)
 {
     if (property == NULL || string == NULL)
         return;
 
-    char* value = strdup(string);
-    char* valueog = value; // in case we modify it if the `value` pointer
-    strtrim(value);
-    property->type = toml_estimate_value_type(value);
-    char* tmp;
-    switch (property->type)
+    toml_file_tokenizer tokenizer = {};
+    toml_file_tokenizer_tokenize_line(&tokenizer, string, strlen(string));
+    if (tokenizer.count == 0)
     {
-    case TOML_PROPERTY_VALUE_TYPE_INT:
-    {
-        property->value.intValue = strtol(value, &tmp, 10);
-        break;
+        toml_file_tokenizer_dispose(&tokenizer);
+        return;
     }
 
-    case TOML_PROPERTY_VALUE_TYPE_FLOAT:
-    {
-        property->value.floatValue = strtof(value, &tmp);
-        break;
-    }
-
-    case TOML_PROPERTY_VALUE_TYPE_BOOL:
-    {
-        property->value.boolValue = 0;
-        if (strcmp(value, "true") == 0 || strcmp(value, "True") == 0)
-            property->value.boolValue = 1;
-        break;
-    }
-
-    case TOML_PROPERTY_VALUE_TYPE_ARRAY:
-    {
-        if (value[0] == '[')
-            value++;
-        strtrim(value);
-        size_t valueLen = strlen(value);
-        if (value[valueLen-1] == ']')
-            value[valueLen-1] = 0;
-        strtrim(value);
-
-        char* value2 = strchr(value, ',');
-        if (!value2)
-        {
-            if (strlen(value) == 0)
-                break;
-            property->arrayLength++;
-            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
-            toml_property tmp = TOML_PROPERTY_EMPTY;
-            toml_property_set_value_from_string(&tmp, value);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
-        }
-        else
-        {
-            value2[0] = 0;
-            value2++;
-            property->arrayLength++;
-            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
-            toml_property tmp = TOML_PROPERTY_EMPTY;
-            toml_property_set_value_from_string(&tmp, value);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
-            for (;;)
-            {
-                char* value3 = strchr(value2, ',');
-                if (value3 == NULL)
-                    break;
-                value3[0] = 0;
-                value3++;
-                property->arrayLength++;
-                property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
-                tmp = TOML_PROPERTY_EMPTY;
-                toml_property_set_value_from_string(&tmp, value2);
-                memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
-                value2 = value3;
-            }
-
-            property->arrayLength++;
-            property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
-            tmp = TOML_PROPERTY_EMPTY;
-            toml_property_set_value_from_string(&tmp, value2);
-            memcpy(&property->value.arrayValue[property->arrayLength-1], &tmp, sizeof(toml_property));
-        }
-        break;
-    }
-
-    case TOML_PROPERTY_VALUE_TYPE_UNKNOWN:
-    case TOML_PROPERTY_VALUE_TYPE_STRING:
-    {
-        if (value[0] == '\'' || value[0] == '"')
-            value++;
-        size_t valueLen = strlen(value);
-        if (value[valueLen-1] == '\'' || value[valueLen-1] == '"')
-            value[valueLen-1] = 0;
-
-        property->value.stringValue = strdup(value);
-        break;
-    }
-    }
-    free((void*)valueog);
+    toml_property_dispose_value(property);
+    toml_property_parse_value(&tokenizer, 0, property);
+    toml_file_tokenizer_dispose(&tokenizer);
 }
 
 void toml_property_set_string(toml_property* property, const char* value)
 {
     if (property == NULL)
         return;
-    toml_property_dispose(property);
+    toml_property_dispose_value(property);
 
     property->arrayLength = 0;
     property->type = TOML_PROPERTY_VALUE_TYPE_STRING;
+    property->quoteCharacter = '"';
     if (value == NULL)
     {
         property->value.stringValue = NULL;
@@ -443,7 +654,7 @@ void toml_property_set_float(toml_property* property, float value)
 {
     if (property == NULL)
         return;
-    toml_property_dispose(property);
+    toml_property_dispose_value(property);
 
     property->arrayLength = 0;
     property->type = TOML_PROPERTY_VALUE_TYPE_FLOAT;
@@ -454,7 +665,7 @@ void toml_property_set_bool(toml_property* property, uint8_t value)
 {
     if (property == NULL)
         return;
-    toml_property_dispose(property);
+    toml_property_dispose_value(property);
 
     property->arrayLength = 0;
     property->type = TOML_PROPERTY_VALUE_TYPE_BOOL;
@@ -476,7 +687,7 @@ void toml_property_set_array(toml_property* property, int len, toml_property arr
 {
     if (property == NULL)
         return;
-    toml_property_dispose(property);
+    toml_property_dispose_value(property);
 
     property->arrayLength = len;
     property->type = TOML_PROPERTY_VALUE_TYPE_ARRAY;
@@ -527,10 +738,20 @@ void toml_property_save_value(toml_property* property, FILE* file)
     case TOML_PROPERTY_VALUE_TYPE_UNKNOWN:
     case TOML_PROPERTY_VALUE_TYPE_STRING:
     {
-        if (property->value.stringValue == NULL || strlen(property->value.stringValue) < 1)
+        if (!property->quoteCharacter)
+            property->quoteCharacter = '"';
+
+        string value = property->value.stringValue;
+        size_t len = strlen(value);
+
+        if (value == NULL || len < 1)
+        {
             fprintf(file, "''");
-        else
-            fprintf(file, "'%s'", property->value.stringValue);
+            break;
+        }
+        if (value[len-1] == '\n')
+            memset((void*)&value[len-1], 0, 1);
+        fprintf(file, "%c%s%c", property->quoteCharacter, value, property->quoteCharacter);
         break;
     }
     }
@@ -604,7 +825,7 @@ void toml_section_save(toml_section* section, FILE* file, const char* prefix)
     if (section == NULL || file == NULL)
         return;
 
-    if (section->name)
+    if (section->name && section->propertyCount)
     {
         fprintf(file, "[");
         if (prefix != NULL)
@@ -612,11 +833,9 @@ void toml_section_save(toml_section* section, FILE* file, const char* prefix)
         fprintf(file, "%s]\n", section->name);
     }
 
-    if (section->propertyCount != 0)
-    {
-        for (size_t i = 0; i < section->propertyCount; i++)
-            toml_property_save(&section->properties[i], file);
-    }
+    for (size_t i = 0; i < section->propertyCount; i++)
+        toml_property_save(&section->properties[i], file);
+
     fprintf(file, "\n");
 
     if (section->sectionCount == 0)
@@ -625,18 +844,28 @@ void toml_section_save(toml_section* section, FILE* file, const char* prefix)
         return;
     }
 
-    char* newSectionPrefix = strdup("");
+    char* newSectionPrefix = NULL;
     if (prefix != NULL)
     {
         newSectionPrefix = strdup(prefix);
         newSectionPrefix = (char*)realloc(newSectionPrefix, strlen(prefix)+2);
         newSectionPrefix = strcat(newSectionPrefix, ".");
     }
-    newSectionPrefix = (char*)realloc(newSectionPrefix, strlen(newSectionPrefix) + strlen(section->name) + 1);
-    newSectionPrefix = strcat(newSectionPrefix, section->name);
+    if (section->name)
+    {
+        if (newSectionPrefix)
+        {
+            newSectionPrefix = (char*)realloc(newSectionPrefix, strlen(newSectionPrefix) + strlen(section->name) + 1);
+            newSectionPrefix = strcat(newSectionPrefix, section->name);
+        }
+        else
+            newSectionPrefix = strdup(section->name);
+    }
+
     for (size_t i = 0; i < section->sectionCount; i++)
         toml_section_save(&section->sections[i], file, newSectionPrefix);
-    free(newSectionPrefix);
+
+    safefree(newSectionPrefix);
 
     fflush(file);
 }
@@ -976,229 +1205,6 @@ int toml_section_cmp(toml_section* a, toml_section* b)
     return strcmp(a->name, b->name);
 }
 
-
-//////////////////////////
-///                    ///
-///   toml file dict   ///
-///                    ///
-//////////////////////////
-
-#define TOML_FILE_BUFFER_SIZE 0x10
-
-typedef const char* string;
-
-typedef struct
-{
-    size_t bufferSize;
-    string* data;
-    size_t count;
-} toml_dict;
-
-static void toml_dict_ensure_buffer(toml_dict* dict)
-{
-    if (dict->count < dict->bufferSize)
-        return;
-
-    dict->bufferSize += TOML_FILE_BUFFER_SIZE;
-    dict->data = realloc(dict->data, sizeof(string)*dict->bufferSize);
-}
-
-static int toml_dict_add(toml_dict* dict, string element)
-{
-    if (!dict || !element)
-        return -1;
-
-    for (size_t i = 0; i < dict->count; i++)
-    {
-        if (strcmp(element, dict->data[i]) == 0)
-            return i;
-    }
-
-    dict->count++;
-    toml_dict_ensure_buffer(dict);
-    dict->data[dict->count-1] = strdup(element);
-    return dict->count-1;
-}
-
-static void toml_dict_dispose(toml_dict* dict)
-{
-    if (!dict || !dict->data)
-        return;
-
-    for (size_t i = 0; i < dict->count; i++)
-        safefree(dict->data[i]);
-
-    safefree(dict->data);
-    memset(dict, 0, sizeof(toml_dict));
-}
-
-///////////////////////////////
-///                         ///
-///   toml file tokenizer   ///
-///                         ///
-///////////////////////////////
-
-#define TOML_TOKEN_TYPE_SYMBOL  0
-#define TOML_TOKEN_TYPE_KEY     1
-#define TOML_TOKEN_TYPE_VALUE   2
-
-typedef struct
-{
-    char c;
-    int type;
-} toml_special_char;
-
-static const toml_special_char TOML_SPECIAL_CHARS[] = {
-    {'[', TOML_TOKEN_TYPE_SYMBOL},
-    {']', TOML_TOKEN_TYPE_SYMBOL},
-    {'=', TOML_TOKEN_TYPE_SYMBOL},
-    {',', TOML_TOKEN_TYPE_SYMBOL},
-    {'{', TOML_TOKEN_TYPE_SYMBOL},
-    {'}', TOML_TOKEN_TYPE_SYMBOL},
-    {'\0', -1}
-};
-
-static int toml_is_special_char(char c)
-{
-    for (int i = 0; TOML_SPECIAL_CHARS[i].c != '\0'; i++)
-        if (TOML_SPECIAL_CHARS[i].c == c)
-            return TOML_SPECIAL_CHARS[i].type;
-
-    return -1;
-}
-
-typedef struct
-{
-    uint64_t* data;
-    size_t bufferSize;
-    size_t count;
-} toml_file_tokenizer;
-
-#define TOML_TOKEN(idx, type) ((uint64_t)idx << 32 | (uint64_t)type)
-#define TOML_TOKEN_GET(num) int tokenDictIndex = (int32_t)(num >> 32); int tokenType = (int32_t)num
-
-static void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
-{
-    if (file->count < file->bufferSize)
-        return;
-
-    file->bufferSize += TOML_FILE_BUFFER_SIZE;
-    file->data = realloc(file->data, sizeof(uint64_t)*file->bufferSize);
-}
-
-void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type)
-{
-    if (!file)
-        return;
-
-    file->count++;
-    toml_file_tokenizer_ensure_buffer(file);
-    file->data[file->count-1] = TOML_TOKEN(dictIdx, type);
-}
-
-void toml_file_tokenizer_pop(toml_file_tokenizer* file)
-{
-    if (!file)
-        return;
-
-    file->count--;
-}
-
-void toml_file_tokenizer_dispose(toml_file_tokenizer* file)
-{
-    if (!file)
-        return;
-
-    safefree(file->data);
-    memset(file, 0, sizeof(toml_file_tokenizer));
-}
-
-void toml_file_tokenizer_tokenize_char(toml_file_tokenizer* file, toml_dict* dict, char c)
-{
-    char buf[2] = {c, '\0'};
-    int dictIdx = toml_dict_add(dict, buf);
-    int type = toml_is_special_char(c);
-    toml_file_tokenizer_add(file, dictIdx, type != -1 ? type : TOML_TOKEN_TYPE_SYMBOL);
-}
-
-void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, toml_dict* dict, string line, uint8_t isString)
-{
-    if (!line || *line == '\0') return;
-
-    int idx = toml_dict_add(dict, line);
-    int type = isString ? TOML_TOKEN_TYPE_VALUE : TOML_TOKEN_TYPE_KEY;
-    toml_file_tokenizer_add(file, idx, type);
-}
-
-void toml_file_tokenizer_tokenize_line(toml_file_tokenizer* file, toml_dict* dict, string line, size_t len)
-{
-    char work_buf[1024];
-    size_t buf_ptr = 0;
-    uint8_t in_quotes = 0;
-
-    for (size_t i = 0; i < len; i++)
-    {
-        char c = line[i];
-        if (c == '"')
-        {
-            if (in_quotes)
-            {
-                work_buf[buf_ptr] = '\0';
-                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 1);
-                buf_ptr = 0;
-                in_quotes = 0;
-            }
-            else
-                in_quotes = 1;
-            continue;
-        }
-
-        if (in_quotes)
-        {
-            if (buf_ptr < sizeof(work_buf) - 1)
-                work_buf[buf_ptr++] = c;
-            continue;
-        }
-
-        // 2. Comment Handling
-        if (c == '#') break;
-
-        // 3. Special Character Handling (using the new map)
-        if (toml_is_special_char(c) != -1)
-        {
-            if (buf_ptr > 0)
-            {
-                work_buf[buf_ptr] = '\0';
-                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
-                buf_ptr = 0;
-            }
-            toml_file_tokenizer_tokenize_char(file, dict, c);
-            continue;
-        }
-
-        // 4. Whitespace Handling
-        if (isspace(c))
-        {
-            if (buf_ptr > 0)
-            {
-                work_buf[buf_ptr] = '\0';
-                toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
-                buf_ptr = 0;
-            }
-            continue;
-        }
-
-        if (buf_ptr < sizeof(work_buf) - 1)
-            work_buf[buf_ptr++] = c;
-    }
-
-    if (buf_ptr > 0)
-    {
-        work_buf[buf_ptr] = '\0';
-        toml_file_tokenizer_tokenize_buffer(file, dict, work_buf, 0);
-    }
-}
-
 ////////////////////////////
 ///                      ///
 ///   toml file parser   ///
@@ -1210,34 +1216,49 @@ toml_section toml_file_open(FILE* file)
     if (file == NULL)
         return TOML_SECTION_EMPTY;
 
-    toml_dict dict = {};
     toml_file_tokenizer tokenizer = {};
 
     char line[4096];
     size_t lineLength = 0;
-    size_t lineNum = 0;
     while (fgets(line, 4096, file) != NULL)
     {
-        lineNum++;
-        strtrim(line);
         lineLength = strlen(line);
         if (lineLength == 0)
             continue;
 
-        printf("line %ld: '%s'\n", lineNum, line);
-        toml_file_tokenizer_tokenize_line(&tokenizer, &dict, line, lineLength);
+        toml_file_tokenizer_tokenize_line(&tokenizer, line, lineLength);
     }
 
-    for(size_t i = 0; i < tokenizer.count; i++)
+    toml_section root = TOML_SECTION_EMPTY;
+    toml_section* currentSection = &root;
+
+    for (size_t i = 0; i < tokenizer.count; )
     {
-        TOML_TOKEN_GET(tokenizer.data[i]);
-        printf("token %ld: idx/type = '%s' (%d) / %d\n", i, dict.data[tokenDictIndex], tokenDictIndex, tokenType);
+        uint64_t token = tokenizer.data[i];
+        uint8_t tokenType = TOML_TOKEN_TYPE(token);
+        string s = tokenizer.dict.data[TOML_TOKEN_INDEX(token)];
+        if (tokenType == TOML_TOKEN_TYPE_DEFAULT && s[0] == '[')
+        {
+            char path[1024];
+            i = toml_file_tokenizer_resolve_path(&tokenizer, i + 1, ']', path);
+            currentSection = toml_section_add_section(&root, path);
+            i++;
+            continue;
+        }
+
+        if (tokenType == TOML_TOKEN_TYPE_KEY)
+        {
+            char keyPath[1024];
+            i = toml_file_tokenizer_resolve_path(&tokenizer, i, '=', keyPath);
+            i++;
+
+            toml_property* p = toml_section_add_property(currentSection, keyPath);
+            i = toml_property_parse_value(&tokenizer, i, p);
+            continue;
+        }
+        i++;
     }
 
     toml_file_tokenizer_dispose(&tokenizer);
-    toml_dict_dispose(&dict);
-
-    toml_section toml = TOML_SECTION_EMPTY;
-    toml_section* currentSection = &toml;
-    return toml;
+    return root;
 }

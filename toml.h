@@ -75,6 +75,7 @@ typedef struct toml_property
         uint8_t boolValue;
     } value;
     int arrayLength;
+    char quoteCharacter;
 
     struct toml_section* parent;
 } toml_property;
