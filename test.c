@@ -1,5 +1,6 @@
-#define TOML_IMPLEMENTATION
+//#define TOML_IMPLEMENTATION
 #include "toml.h"
+#include "stdlib.h"
 
 int main(const int argc, const char* const argv[])
 {

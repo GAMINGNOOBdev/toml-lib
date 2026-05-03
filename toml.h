@@ -10,6 +10,10 @@
 #ifndef __TOML_H_
 #define __TOML_H_
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <stdio.h>
 
@@ -22,9 +26,6 @@
 #define TOML_PROPERTY_INIT(_name, _type, _value, _arrayLength, _parent) (toml_property){.name=_name, .type=_type, .value=_value, .arrayLength=_arrayLength, .parent=_parent}
 #define TOML_PROPERTY_EMPTY TOML_PROPERTY_INIT(0, 0, {0}, 0, 0)
 #define TOML_SECTION_EMPTY (toml_section){.name=(const char*)0, .parent=(toml_section*)0, .sections=(toml_section*)0, .sectionCount=0, .properties=(toml_property*)0, .propertyCount=0}
-
-#define FOREACH_PROPERTY(name, containerptr, handle) for (size_t i##name = 0; i##name < containerptr->propertyCount; i##name++) { toml_property* name = &containerptr->properties[i##name]; handle }
-#define FOREACH_SECTION(name, containerptr, handle) for (size_t i##name = 0; i##name < containerptr->sectionCount; i##name++) { toml_section* name = &containerptr->sections[i##name]; handle }
 
 #define TOML_PROPERTY_VALUE_TYPE_UNKNOWN  ((int)0)
 #define TOML_PROPERTY_VALUE_TYPE_STRING   ((int)1)
@@ -226,6 +227,11 @@ typedef struct toml_section
  * @param section toml section
  */
 void toml_section_dispose(toml_section* section);
+
+/**
+ * @brief Invalidate parents of a section
+ */
+void toml_section_invalidate_parents(toml_section* parent, toml_section* section);
 
 /**
  * @brief Get full toml section name
@@ -482,7 +488,7 @@ void toml_dict_ensure_buffer(toml_dict* dict)
         return;
 
     dict->bufferSize += TOML_FILE_BUFFER_SIZE;
-    dict->data = realloc(dict->data, sizeof(string)*dict->bufferSize);
+    dict->data = (string*)realloc(dict->data, sizeof(string)*dict->bufferSize);
 }
 
 int toml_dict_add(toml_dict* dict, string element)
@@ -574,7 +580,7 @@ void toml_file_tokenizer_ensure_buffer(toml_file_tokenizer* file)
         return;
 
     file->bufferSize += TOML_FILE_BUFFER_SIZE;
-    file->data = realloc(file->data, sizeof(uint64_t)*file->bufferSize);
+    file->data = (uint64_t*)realloc(file->data, sizeof(uint64_t)*file->bufferSize);
 }
 
 void toml_file_tokenizer_add(toml_file_tokenizer* file, int dictIdx, int type, char c)
@@ -784,7 +790,7 @@ toml_property toml_property_duplicate(toml_property* property)
 
 const char* toml_property_get_full_name(toml_property* property)
 {
-    if (property == NULL)
+    if (property == NULL || property->name == NULL)
         return NULL;
 
     if (property->parent == NULL)
@@ -1075,13 +1081,12 @@ void toml_property_save_value(toml_property* property, FILE* file)
             property->quoteCharacter = '"';
 
         string value = property->value.stringValue;
-        size_t len = strlen(value);
-
-        if (value == NULL || len < 1)
+        if (value == NULL)
         {
             fprintf(file, "''");
             break;
         }
+        size_t len = strlen(value);
         if (value[len-1] == '\n')
             memset((void*)&value[len-1], 0, 1);
         fprintf(file, "%c%s%c", property->quoteCharacter, value, property->quoteCharacter);
@@ -1136,15 +1141,28 @@ void toml_section_dispose(toml_section* section)
     memset(section, 0, sizeof(toml_section));
 }
 
+void toml_section_invalidate_parents(toml_section* parent, toml_section* section)
+{
+    section->parent = parent;
+    for (size_t i = 0; i < section->sectionCount; i++)
+        toml_section_invalidate_parents(section, &section->sections[i]);
+
+    for (size_t i = 0; i < section->propertyCount; i++)
+        section->properties[i].parent = section;
+}
+
 const char* toml_section_get_full_name(toml_section* section)
 {
-    if (section == NULL)
+    if (section == NULL || section->name == NULL)
         return NULL;
 
     if (section->parent == NULL)
         return strdup(section->name);
 
     char* parentSectionName = (char*)toml_section_get_full_name(section->parent);
+    if (parentSectionName == NULL)
+        return strdup(section->name);
+
     char* parent = strdup(parentSectionName);
     parent = (char*)realloc(parent, strlen(parent) + strlen(section->name) + 2);
     free(parentSectionName);
@@ -1425,6 +1443,8 @@ toml_section* toml_section_add_section(toml_section* section, const char* name)
         newSectionPtr = toml_section_add_section(nextSection, sectionDivider);
     }
 
+    toml_section_invalidate_parents(section->parent, section);
+
     free(str);
     return newSectionPtr;
 }
@@ -1589,10 +1609,16 @@ toml_section toml_file_open(FILE* file)
         index++;
     }
 
+    toml_section_invalidate_parents(NULL, &root);
+
     toml_file_tokenizer_dispose(&tokenizer);
     return root;
 }
 
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif
