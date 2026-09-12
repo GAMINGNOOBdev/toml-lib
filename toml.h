@@ -27,12 +27,12 @@ extern "C" {
 #define TOML_PROPERTY_EMPTY TOML_PROPERTY_INIT(0, 0, {0}, 0, 0)
 #define TOML_SECTION_EMPTY (toml_section){.name=(const char*)0, .parent=(toml_section*)0, .sections=(toml_section*)0, .sectionCount=0, .properties=(toml_property*)0, .propertyCount=0}
 
-#define TOML_PROPERTY_VALUE_TYPE_UNKNOWN  ((int)0)
-#define TOML_PROPERTY_VALUE_TYPE_STRING   ((int)1)
-#define TOML_PROPERTY_VALUE_TYPE_FLOAT    ((int)2)
-#define TOML_PROPERTY_VALUE_TYPE_BOOL     ((int)3)
-#define TOML_PROPERTY_VALUE_TYPE_INT      ((int)4)
-#define TOML_PROPERTY_VALUE_TYPE_ARRAY    ((int)5)
+#define TOML_PROPERTY_TYPE_UNKNOWN  ((int)0)
+#define TOML_PROPERTY_TYPE_STRING   ((int)1)
+#define TOML_PROPERTY_TYPE_FLOAT    ((int)2)
+#define TOML_PROPERTY_TYPE_BOOL     ((int)3)
+#define TOML_PROPERTY_TYPE_INT      ((int)4)
+#define TOML_PROPERTY_TYPE_ARRAY    ((int)5)
 
 struct toml_section;
 
@@ -72,7 +72,7 @@ typedef struct toml_property
         struct toml_property* arrayValue;
         const char* stringValue;
         float floatValue;
-        int intValue;
+        int64_t intValue;
         uint8_t boolValue;
     } value;
     int arrayLength;
@@ -175,7 +175,7 @@ void toml_property_set_bool(toml_property* property, uint8_t value);
  * @param property toml property
  * @param value Value
  */
-void toml_property_set_int(toml_property* property, int value);
+void toml_property_set_int(toml_property* property, int64_t value);
 
 /**
  * @brief Set toml property value
@@ -345,6 +345,10 @@ int toml_section_cmp(toml_section* a, toml_section* b);
  */
 toml_section toml_file_open(FILE* file);
 
+#ifdef __cplusplus
+}
+#endif
+
 #ifdef TOML_IMPLEMENTATION
 
 #include <stdint.h>
@@ -425,41 +429,41 @@ int toml_estimate_value_type(const char* value)
 {
     size_t valueLen = strlen(value);
     if (value == NULL || valueLen == 0)
-        return TOML_PROPERTY_VALUE_TYPE_UNKNOWN;
+        return TOML_PROPERTY_TYPE_UNKNOWN;
 
     if (is_bool(value))
-        return TOML_PROPERTY_VALUE_TYPE_BOOL;
+        return TOML_PROPERTY_TYPE_BOOL;
 
     if (is_integer(value))
-        return TOML_PROPERTY_VALUE_TYPE_INT;
+        return TOML_PROPERTY_TYPE_INT;
 
     if (is_float(value))
-        return TOML_PROPERTY_VALUE_TYPE_FLOAT;
+        return TOML_PROPERTY_TYPE_FLOAT;
 
     if (value[0] == '[' && value[valueLen-1] == ']')
-        return TOML_PROPERTY_VALUE_TYPE_ARRAY;
+        return TOML_PROPERTY_TYPE_ARRAY;
 
     if ((value[0] == '\'' || value[0] == '"') && (value[valueLen-1] == '\'' || value[valueLen-1] == '"'))
-        return TOML_PROPERTY_VALUE_TYPE_STRING;
+        return TOML_PROPERTY_TYPE_STRING;
 
-    return TOML_PROPERTY_VALUE_TYPE_STRING;
+    return TOML_PROPERTY_TYPE_STRING;
 }
 
 const char* toml_property_value_type_as_string(int type)
 {
-    if (type == TOML_PROPERTY_VALUE_TYPE_STRING)
+    if (type == TOML_PROPERTY_TYPE_STRING)
         return "STRING";
 
-    if (type == TOML_PROPERTY_VALUE_TYPE_FLOAT)
+    if (type == TOML_PROPERTY_TYPE_FLOAT)
         return "FLOAT";
 
-    if (type == TOML_PROPERTY_VALUE_TYPE_BOOL)
+    if (type == TOML_PROPERTY_TYPE_BOOL)
         return "BOOL";
 
-    if (type == TOML_PROPERTY_VALUE_TYPE_INT)
+    if (type == TOML_PROPERTY_TYPE_INT)
         return "INT";
 
-    if (type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (type == TOML_PROPERTY_TYPE_ARRAY)
         return "ARRAY";
 
     return "UNKNOWN";
@@ -736,10 +740,10 @@ void toml_property_dispose_value(toml_property* property)
     for (int i = 0; i < property->arrayLength; i++)
         toml_property_dispose(&property->value.arrayValue[i]);
 
-    if (property->type == TOML_PROPERTY_VALUE_TYPE_STRING || property->type == TOML_PROPERTY_VALUE_TYPE_UNKNOWN)
+    if (property->type == TOML_PROPERTY_TYPE_STRING || property->type == TOML_PROPERTY_TYPE_UNKNOWN)
         safefree((void*)property->value.stringValue);
 
-    if (property->type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (property->type == TOML_PROPERTY_TYPE_ARRAY)
         safefree((void*)property->value.arrayValue);
 
     property->arrayLength = 0;
@@ -771,7 +775,7 @@ toml_property toml_property_duplicate(toml_property* property)
     result.parent = property->parent;
     result.value = property->value;
 
-    if (result.type == TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (result.type == TOML_PROPERTY_TYPE_ARRAY)
     {
         result.value.arrayValue = (toml_property*)malloc(sizeof(toml_property)*result.arrayLength);
         for (int i = 0; i < result.arrayLength; i++)
@@ -779,7 +783,7 @@ toml_property toml_property_duplicate(toml_property* property)
         return result;
     }
 
-    if (result.type == TOML_PROPERTY_VALUE_TYPE_UNKNOWN || result.type == TOML_PROPERTY_VALUE_TYPE_STRING)
+    if (result.type == TOML_PROPERTY_TYPE_UNKNOWN || result.type == TOML_PROPERTY_TYPE_STRING)
     {
         result.value.stringValue = strdup(result.value.stringValue);
         return result;
@@ -810,7 +814,7 @@ void toml_property_array_add(toml_property* property, toml_property* other)
     if (property == NULL || other == NULL)
         return;
 
-    if (property->type != TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (property->type != TOML_PROPERTY_TYPE_ARRAY)
         return;
 
     property->arrayLength++;
@@ -823,7 +827,7 @@ void toml_property_array_insert_at(toml_property* property, int index, toml_prop
     if (property == NULL || index < 0 || other == NULL)
         return;
 
-    if (property->type != TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (property->type != TOML_PROPERTY_TYPE_ARRAY)
         return;
 
     if ((property->arrayLength == 0 && index == 0) || index == -1)
@@ -846,7 +850,7 @@ void toml_property_array_remove(toml_property* property, int index)
     if (property == NULL)
         return;
 
-    if (property->type != TOML_PROPERTY_VALUE_TYPE_ARRAY)
+    if (property->type != TOML_PROPERTY_TYPE_ARRAY)
         return;
 
     if (property->arrayLength == 0)
@@ -885,16 +889,16 @@ void toml_property_parse_primitive(toml_property* property, const char* valStr)
 
     switch (property->type)
     {
-        case TOML_PROPERTY_VALUE_TYPE_INT:
-            property->value.intValue = (int)strtol(valStr, &tmp, 10);
+        case TOML_PROPERTY_TYPE_INT:
+            property->value.intValue = strtol(valStr, &tmp, 10);
             break;
-        case TOML_PROPERTY_VALUE_TYPE_FLOAT:
+        case TOML_PROPERTY_TYPE_FLOAT:
             property->value.floatValue = strtof(valStr, &tmp);
             break;
-        case TOML_PROPERTY_VALUE_TYPE_BOOL:
+        case TOML_PROPERTY_TYPE_BOOL:
             property->value.boolValue = (strcmp(valStr, "true") == 0 || strcmp(valStr, "True") == 0);
             break;
-        case TOML_PROPERTY_VALUE_TYPE_STRING:
+        case TOML_PROPERTY_TYPE_STRING:
         default:
             property->value.stringValue = strdup(valStr);
             break;
@@ -919,14 +923,14 @@ size_t toml_property_parse_value(toml_file_tokenizer* tokenizer, size_t tokenIdx
             return tokenIdx + 1;
         }
         toml_property_parse_primitive(property, valStr);
-        if (property->type == TOML_PROPERTY_VALUE_TYPE_STRING) // failsafe
+        if (property->type == TOML_PROPERTY_TYPE_STRING) // failsafe
         {
             tokenChar = '"';
             property->quoteCharacter = tokenChar;
         }
         return tokenIdx + 1;
     }
-    property->type = TOML_PROPERTY_VALUE_TYPE_ARRAY;
+    property->type = TOML_PROPERTY_TYPE_ARRAY;
     tokenIdx++;
 
     while (tokenIdx < tokenizer->count)
@@ -978,7 +982,7 @@ void toml_property_set_string(toml_property* property, const char* value)
     toml_property_dispose_value(property);
 
     property->arrayLength = 0;
-    property->type = TOML_PROPERTY_VALUE_TYPE_STRING;
+    property->type = TOML_PROPERTY_TYPE_STRING;
     property->quoteCharacter = '"';
     if (value == NULL)
     {
@@ -996,7 +1000,7 @@ void toml_property_set_float(toml_property* property, float value)
     toml_property_dispose_value(property);
 
     property->arrayLength = 0;
-    property->type = TOML_PROPERTY_VALUE_TYPE_FLOAT;
+    property->type = TOML_PROPERTY_TYPE_FLOAT;
     property->value.floatValue = value;
 }
 
@@ -1007,18 +1011,18 @@ void toml_property_set_bool(toml_property* property, uint8_t value)
     toml_property_dispose_value(property);
 
     property->arrayLength = 0;
-    property->type = TOML_PROPERTY_VALUE_TYPE_BOOL;
+    property->type = TOML_PROPERTY_TYPE_BOOL;
     property->value.boolValue = value;
 }
 
-void toml_property_set_int(toml_property* property, int value)
+void toml_property_set_int(toml_property* property, int64_t value)
 {
     if (property == NULL)
         return;
-    toml_property_dispose(property);
+    toml_property_dispose_value(property);
 
     property->arrayLength = 0;
-    property->type = TOML_PROPERTY_VALUE_TYPE_INT;
+    property->type = TOML_PROPERTY_TYPE_INT;
     property->value.intValue = value;
 }
 
@@ -1029,7 +1033,7 @@ void toml_property_set_array(toml_property* property, int len, toml_property arr
     toml_property_dispose_value(property);
 
     property->arrayLength = len;
-    property->type = TOML_PROPERTY_VALUE_TYPE_ARRAY;
+    property->type = TOML_PROPERTY_TYPE_ARRAY;
     property->value.arrayValue = (toml_property*)malloc(sizeof(toml_property)*len);
     for (int i = 0; i < len; i++)
         property->value.arrayValue[i] = toml_property_duplicate(&array[i]);
@@ -1042,25 +1046,25 @@ void toml_property_save_value(toml_property* property, FILE* file)
 
     switch (property->type)
     {
-    case TOML_PROPERTY_VALUE_TYPE_INT:
+    case TOML_PROPERTY_TYPE_INT:
     {
-        fprintf(file, "%d", property->value.intValue);
+        fprintf(file, "%lld", property->value.intValue);
         break;
     }
 
-    case TOML_PROPERTY_VALUE_TYPE_FLOAT:
+    case TOML_PROPERTY_TYPE_FLOAT:
     {
         fprintf(file, "%f", property->value.floatValue);
         break;
     }
 
-    case TOML_PROPERTY_VALUE_TYPE_BOOL:
+    case TOML_PROPERTY_TYPE_BOOL:
     {
         fprintf(file, "%s", property->value.boolValue ? "true" : "false");
         break;
     }
 
-    case TOML_PROPERTY_VALUE_TYPE_ARRAY:
+    case TOML_PROPERTY_TYPE_ARRAY:
     {
         fprintf(file, "[ ");
         for (int i = 0; i < property->arrayLength; i++)
@@ -1074,8 +1078,8 @@ void toml_property_save_value(toml_property* property, FILE* file)
         break;
     }
 
-    case TOML_PROPERTY_VALUE_TYPE_UNKNOWN:
-    case TOML_PROPERTY_VALUE_TYPE_STRING:
+    case TOML_PROPERTY_TYPE_UNKNOWN:
+    case TOML_PROPERTY_TYPE_STRING:
     {
         if (!property->quoteCharacter)
             property->quoteCharacter = '"';
@@ -1187,7 +1191,8 @@ void toml_section_save(toml_section* section, FILE* file, const char* prefix)
     for (size_t i = 0; i < section->propertyCount; i++)
         toml_property_save(&section->properties[i], file);
 
-    fprintf(file, "\n");
+    if (section->propertyCount)
+        fprintf(file, "\n");
 
     if (section->sectionCount == 0)
     {
@@ -1615,10 +1620,6 @@ toml_section toml_file_open(FILE* file)
     return root;
 }
 
-#endif
-
-#ifdef __cplusplus
-}
 #endif
 
 #endif
