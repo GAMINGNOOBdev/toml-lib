@@ -5,7 +5,8 @@
  *
  * @note Define TOML_IMPLEMENTATION in ONE!! file where you include this header
  *
- * @copyright Copyright (c) GAMINGNOOBdev
+ * @copyright Copyright (c) 2025 GAMINGNOOBdev
+ * @license The Violet License (viLicense) — see LICENSE
  */
 #ifndef __TOML_H_
 #define __TOML_H_
@@ -625,7 +626,7 @@ void toml_file_tokenizer_tokenize_char(toml_file_tokenizer* file, char c)
 
 void toml_file_tokenizer_tokenize_buffer(toml_file_tokenizer* file, string line, uint8_t isString, char usedQuote)
 {
-    if (!line || *line == '\0') return;
+    if (!line || (!isString && *line == '\0')) return;
 
     int idx = toml_dict_add(&file->dict, line);
     int type = isString ? TOML_TOKEN_TYPE_VALUE : TOML_TOKEN_TYPE_KEY;
@@ -709,7 +710,7 @@ void toml_file_tokenizer_tokenize_line(toml_file_tokenizer* file, string line, s
     }
 }
 
-size_t toml_file_tokenizer_resolve_path(toml_file_tokenizer* file, size_t tokenIdx, char end, char* output)
+size_t toml_file_tokenizer_resolve_path(toml_file_tokenizer* file, size_t tokenIdx, char end, char* output, size_t outputSize)
 {
     output[0] = '\0';
     while (tokenIdx < file->count)
@@ -720,7 +721,7 @@ size_t toml_file_tokenizer_resolve_path(toml_file_tokenizer* file, size_t tokenI
         if (TOML_TOKEN_TYPE(token) == TOML_TOKEN_TYPE_DEFAULT && s[0] == end)
             break;
 
-        strcat(output, s);
+        strncat(output, s, outputSize - strlen(output) - 1);
         tokenIdx++;
     }
     return tokenIdx;
@@ -801,6 +802,9 @@ const char* toml_property_get_full_name(toml_property* property)
         return strdup(property->name);
 
     char* parentSectionName = (char*)toml_section_get_full_name(property->parent);
+    if (parentSectionName == NULL)
+        return strdup(property->name);
+
     char* parent = strdup(parentSectionName);
     parent = (char*)realloc(parent, strlen(parent) + strlen(property->name) + 2);
     free(parentSectionName);
@@ -867,7 +871,7 @@ void toml_property_array_remove(toml_property* property, int index)
     {
         toml_property tmp = property->value.arrayValue[0];
         toml_property_dispose(&tmp);
-        memmove(property->value.arrayValue, &property->value.arrayValue[1], sizeof(toml_property)*property->arrayLength-1);
+        memmove(property->value.arrayValue, &property->value.arrayValue[1], sizeof(toml_property)*(property->arrayLength-1));
         property->arrayLength--;
         property->value.arrayValue = (toml_property*)realloc(property->value.arrayValue, sizeof(toml_property)*property->arrayLength);
         return;
@@ -1090,8 +1094,12 @@ void toml_property_save_value(toml_property* property, FILE* file)
             fprintf(file, "''");
             break;
         }
+
+        if (strchr(value, property->quoteCharacter))
+            property->quoteCharacter = property->quoteCharacter == '"' ? '\'' : '"';
+
         size_t len = strlen(value);
-        if (value[len-1] == '\n')
+        if (len > 0 && value[len-1] == '\n')
             memset((void*)&value[len-1], 0, 1);
         fprintf(file, "%c%s%c", property->quoteCharacter, value, property->quoteCharacter);
         break;
@@ -1319,13 +1327,13 @@ int toml_section_has_property(toml_section* section, const char* name)
 
     sectionDivider[0] = 0;
     sectionDivider++;
-    if (!toml_section_has_section(section, name))
+    if (!toml_section_has_section(section, str))
     {
         free(str);
         return 0;
     }
 
-    toml_section* subSection = toml_section_get_section(section, name);
+    toml_section* subSection = toml_section_get_section(section, str);
     int result = toml_section_has_property(subSection, sectionDivider);
     free(str);
     return result;
@@ -1598,17 +1606,32 @@ toml_section toml_file_open(FILE* file)
         if (tokenType == TOML_TOKEN_TYPE_DEFAULT && s[0] == '[')
         {
             char path[1024];
-            index = toml_file_tokenizer_resolve_path(&tokenizer, index + 1, ']', path) + 1;
+            index = toml_file_tokenizer_resolve_path(&tokenizer, index + 1, ']', path, sizeof(path)) + 1;
             currentSection = toml_section_add_section(&root, path);
             continue;
         }
         if (tokenType == TOML_TOKEN_TYPE_KEY)
         {
             char keyPath[1024];
-            index = toml_file_tokenizer_resolve_path(&tokenizer, index, '=', keyPath) + 1;
+            index = toml_file_tokenizer_resolve_path(&tokenizer, index, '=', keyPath, sizeof(keyPath)) + 1;
 
             toml_property* p = toml_section_add_property(currentSection, keyPath);
+            toml_property ignored = TOML_PROPERTY_EMPTY;
+            if (p == NULL)
+                p = &ignored;
+
+            int nextIsArray = 0;
+            if (index < tokenizer.count)
+            {
+                uint64_t next = tokenizer.data[index];
+                nextIsArray = TOML_TOKEN_TYPE(next) == TOML_TOKEN_TYPE_DEFAULT && tokenizer.dict.data[TOML_TOKEN_INDEX(next)][0] == '[';
+            }
+
+            if (p->type != TOML_PROPERTY_TYPE_ARRAY || !nextIsArray)
+                toml_property_dispose_value(p);
+
             index = toml_property_parse_value(&tokenizer, index, p);
+            toml_property_dispose_value(&ignored);
             continue;
         }
         index++;

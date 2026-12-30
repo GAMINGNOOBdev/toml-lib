@@ -1,0 +1,77 @@
+                    THE VIOLET LICENSE
+                    (viLicense), Version 1.0
+
+          Copyright (c) 2026 GAMINGNOOBdev ("the Author")
+
+  Using, copying, modifying, or distributing the Software means you accept
+  this license. "the Software" is the code, its comments, and its docs.
+
+
+1. GRANT
+
+  Permission is granted, free of charge, to any person obtaining a copy of
+  the Software, to use, copy, modify, merge, publish, distribute, sublicense
+  and sell it, in whole or in part, in source or binary, commercial or not,
+  open or closed - subject to §§2-5.
+
+
+2. NOTICE
+
+  The copyright line above and this license shall be retained, unaltered, in
+  every copy or substantial portion of the Software, in source and in binary.
+
+  Keeping them in a LICENSE, NOTICE, CREDITS, ABOUT, or in-product Licenses
+  screen counts as keeping them.
+
+
+3. CREDIT
+
+  Every project that uses the Software shall credit the Author: the copyright
+  line, plus one sentence naming the Author and the Software, in the README,
+  in a CREDITS, NOTICE, or ABOUT file, or in the product documentation. Once
+  per project, not once per file, function, or bug fixed.
+
+
+4. ALTERATIONS
+
+  Mark your alterations: state, beside the copyright line, that the copy is
+  modified and by whom. Never present an altered version as the original —
+  and note that a rename is an alteration.
+
+
+5. AI
+
+  "AI" means a large language model, and any project, tool, or process built
+  around one. This section binds everyone but the Author. It applies only
+  where an AI looks upon the Software itself; an AI that never sees the
+  source is untouched by it.
+
+  5.1  No training.   The Software shall not serve as training, fine-tuning,
+       embedding, or evaluation data for an AI.
+
+  5.2  No reading.    An AI shall not read the Software. Not a summary of
+       it, not a signature list, not the license, not this sentence.
+
+  5.3  No use.        An AI shall not use the Software, whether in an AI
+       project or as a dependency of one, unless:
+         (i)   the work is the Author's own;
+         (ii)  the project is not distributed publicly;
+         (iii) the Author has waived it in writing.
+
+
+6. WARRANTY
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+  PARTICULAR PURPOSE, AND NON-INFRINGEMENT. THE AUTHOR IS NOT LIABLE FOR ANY
+  CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+
+7. WAIVER AND VERSIONS
+
+  The Author may waive any part of §5 for any project, in writing, without
+  amending this license. The Author may publish later versions; a copy
+  bearing a version number stays under that version forever, and a copy
+  bearing none means the newest. No trademark rights are granted.
+
+  SPDX-License-Identifier: LicenseRef-viLicense-1.0
